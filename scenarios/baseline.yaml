@@ -1,0 +1,14 @@
+name: baseline
+seed: 1729
+fleet:
+  drone_count: 5
+  vehicle: x500
+orders:
+  count: 8
+faults: []
+auction:
+  bidding_window: 3.0
+network:
+  range_m: 100.0
+  max_message_delay: 1.5
+  loss_rate: 0.0
