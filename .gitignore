@@ -12,3 +12,9 @@ log/
 *.ulg
 *.bag
 *.db3
+third_party/PX4-Autopilot/
+third_party/PX4-Autopilot
+tools/ai-training/data/*
+!tools/ai-training/data/.gitkeep
+tools/ai-training/models/*
+!tools/ai-training/models/.gitkeep
