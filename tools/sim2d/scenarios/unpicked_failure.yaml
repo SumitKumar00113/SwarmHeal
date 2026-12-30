@@ -16,4 +16,4 @@ faults:
 motion:
   speed_mps: 1.0
 zones:
-  waiting_limit: 4.0
+  waiting_limit: 20.0

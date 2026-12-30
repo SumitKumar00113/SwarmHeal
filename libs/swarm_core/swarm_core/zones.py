@@ -9,7 +9,7 @@ from .models import Order, Point
 
 
 class HomeZones:
-    def __init__(self, centers: Mapping[int, Point], waiting_limit: float) -> None:
+    def __init__(self, centers: Mapping[int, Point], waiting_limit: float = 20.0) -> None:
         if not centers or waiting_limit <= 0:
             raise ValueError("centers and a positive waiting_limit are required")
         self.centers = dict(centers)

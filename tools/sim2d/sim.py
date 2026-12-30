@@ -103,7 +103,7 @@ def run(
     enable_failure_recovery: bool = True,
     enable_zones: bool = True,
     speed_mps: float = 10.0,
-    waiting_limit: float = 4.0,
+    waiting_limit: float = 20.0,
 ) -> SimulationResult:
     if max_message_delay < 0.0 or not 0.0 <= message_loss_rate <= 1.0 or speed_mps <= 0.0 or waiting_limit <= 0.0:
         raise ValueError("message delay or loss rate is invalid")
@@ -428,7 +428,7 @@ def run_scenario(
         enable_zones=algorithm == "swarm",
         speed_mps=float(scenario.get("motion", {}).get("speed_mps", 10.0)),
         waiting_limit=(
-            float(zones.get("waiting_limit", 4.0))
+            float(zones.get("waiting_limit", 20.0))
             if waiting_limit_override is None
             else waiting_limit_override
         ),

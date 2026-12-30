@@ -16,4 +16,4 @@ faults:
     start: 8.0
     end: 14.0
 zones:
-  waiting_limit: 4.0
+  waiting_limit: 20.0

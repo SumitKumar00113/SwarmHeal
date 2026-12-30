@@ -10,6 +10,13 @@ def test_home_zone_and_waiting_limit() -> None:
     assert zones.accepts(order, 0.0, 0.0, {1, 2})
 
 
+def test_default_waiting_limit_is_twenty_seconds() -> None:
+    zones = HomeZones({1: (0.0, 0.0)})
+    agent = Agent(1, home_zones={1: (0.0, 0.0)})
+    assert zones.waiting_limit == 20.0
+    assert agent.zones is not None and agent.zones.waiting_limit == 20.0
+
+
 def test_merge_keeps_picked_up_carrier_else_lowest_cost_then_id() -> None:
     picked = merge_claims((Claim("p", 4, picked_up=True), Claim("p", 1)), {("p", 4): 10.0, ("p", 1): 0.0})
     unpicked = merge_claims((Claim("u", 5), Claim("u", 2)), {("u", 5): 3.0, ("u", 2): 3.0})

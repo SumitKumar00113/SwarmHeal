@@ -22,7 +22,7 @@ class Agent:
         fleet_ids: Iterable[int] = (1, 2, 3, 4, 5),
         heartbeat_timeout: float = 5.0,
         home_zones: Mapping[int, Point] | None = None,
-        waiting_limit: float = 4.0,
+        waiting_limit: float = 20.0,
         enable_failure_recovery: bool = True,
     ) -> None:
         if drone_id < 1:
