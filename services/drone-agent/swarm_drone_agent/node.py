@@ -55,6 +55,7 @@ class DroneAgent(Node):
         self.drone_id = drone_id
         self.core = Agent(drone_id)
         self.inbox = []
+        self.logged_claim_owners: dict[str, int] = {}
         self.position = (float(drone_id * 3), 0.0, 0.0)
         self.current_job = None
         self.tx = self.create_publisher(Envelope, f"/swarm/drone{drone_id}/tx", 10)
@@ -94,18 +95,25 @@ class DroneAgent(Node):
         state = DroneState(self.drone_id, self.position, 100.0, self.current_job)
         outgoing, goal = self.core.step(now, self.inbox, state)
         self.inbox.clear()
+        for order_id, claim in sorted(self.core.accepted_claims.items()):
+            if self.logged_claim_owners.get(order_id) != claim.owner:
+                self.get_logger().info(
+                    f"Claimed {order_id} for drone {claim.owner}"
+                )
+                self.logged_claim_owners[order_id] = claim.owner
+        if goal is not None and self.current_job is None:
+            self.current_job = next(
+                (order_id for order_id, claim in self.core.accepted_claims.items()
+                 if claim.owner == self.drone_id),
+                None,
+            )
+            if self.current_job is not None:
+                self.get_logger().info(f"Assigned {self.current_job}; goal={goal}")
         for value in outgoing:
             self.tx.publish(to_ros(value, self.drone_id))
             if isinstance(value, Bid):
                 self.get_logger().info(
                     f"Bid {value.order_id}: cost={value.cost:.2f}"
-                )
-            elif isinstance(value, Claim):
-                if value.owner == self.drone_id and self.current_job is None:
-                    self.current_job = value.order_id
-                    self.get_logger().info(f"Assigned {value.order_id}; goal={goal}")
-                self.get_logger().info(
-                    f"Claimed {value.order_id} for drone {value.owner}"
                 )
 
 

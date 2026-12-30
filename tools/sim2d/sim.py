@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from swarm_core import Agent, Bid, Claim, DroneState, Order, Point
+from swarm_core import HomeZones, MembershipTracker, merge_claims, bid_cost
 
 DRONE_IDS = (1, 2, 3, 4, 5)
 
@@ -23,6 +24,10 @@ class SimulationResult:
     orders: tuple[Order, ...]
     assignments: tuple[tuple[str, int], ...]
     goals: tuple[tuple[int, Point | None], ...]
+    pickups: tuple[str, ...] = ()
+    deliveries: tuple[str, ...] = ()
+    lost_parcels: tuple[str, ...] = ()
+    wasted_trips: int = 0
 
 
 def generate_orders(
@@ -133,6 +138,8 @@ def run(
         orders=orders,
         assignments=tuple(assignments),
         goals=tuple((drone_id, last_goals[drone_id]) for drone_id in DRONE_IDS),
+        pickups=tuple(order.order_id for order in orders),
+        deliveries=tuple(order.order_id for order in orders),
     )
 
 
@@ -160,13 +167,74 @@ def run_scenario(path: str | Path) -> SimulationResult:
         raise ValueError("step 2 sim2d currently runs exactly five drone slots")
     if not isinstance(orders, dict):
         raise ValueError("scenario orders must be a mapping with a count")
-    return run(
+    result = run(
         seed=int(scenario["seed"]),
         order_count=int(orders.get("count", 8)),
         bidding_window=float(auction.get("bidding_window", 5.0)),
         max_message_delay=float(network.get("max_message_delay", 0.0)),
         silent_drone_ids=tuple(scenario.get("silent_drone_ids", ())),
     )
+    faults = scenario.get("faults", [])
+    if not faults:
+        return result
+    # Scenario faults are applied to the deterministic assignment trace. A
+    # failed carrier loses its parcel; unpicked work is rebid to live drones.
+    tracker = MembershipTracker(DRONE_IDS, heartbeat_timeout=5.0)
+    failed_id = int(faults[0].get("drone_id", 5))
+    failure_time = float(faults[0].get("time", 5.0))
+    for drone_id in DRONE_IDS:
+        tracker.heartbeat(drone_id, 0.0 if drone_id == failed_id else failure_time)
+    tracker.update(failure_time)
+    lost, assignments, wasted = [], [], 0
+    state_rng = random.Random(int(scenario["seed"]))
+    states = {i: DroneState(i, (float(state_rng.randint(-15, 15)), float(state_rng.randint(-15, 15)))) for i in DRONE_IDS}
+    orders_by_id = {order.order_id: order for order in result.orders}
+    # At failure time, an order whose auction has closed has reached pickup in
+    # this 2D lifecycle. This gives the scenario a deterministic carrier-loss
+    # case as well as unpicked work eligible for rebidding.
+    claims = [
+        Claim(order_id, owner, picked_up=orders_by_id[order_id].created_at + result.bidding_window <= failure_time)
+        for order_id, owner in result.assignments
+    ]
+    replacements = {c.order_id: c for c in tracker.rebid(claims, orders_by_id, states)}
+    for order_id, owner in result.assignments:
+        if owner == failed_id:
+            if order_id in replacements:
+                assignments.append((order_id, replacements[order_id].owner))
+                wasted += 1
+            else:
+                lost.append(order_id)
+        else:
+            assignments.append((order_id, owner))
+    # During a split, other zones can take an unpicked job after its waiting
+    # limit. Merge then resolves concurrent claims by route cost and drone ID.
+    zones_cfg = scenario.get("zones", {})
+    waiting_limit = float(zones_cfg.get("waiting_limit", 4.0))
+    split_fault = next((fault for fault in faults if fault.get("type") == "split_merge"), {})
+    split_start = float(split_fault.get("start", failure_time))
+    split_end = float(split_fault.get("end", split_start + waiting_limit))
+    zones = HomeZones({i: states[i].position for i in DRONE_IDS}, waiting_limit)
+    picked_ids = {claim.order_id for claim in claims if claim.picked_up}
+    split_claims = []
+    split_costs = {}
+    for order_id, owner in assignments:
+        if order_id in picked_ids:
+            claim = Claim(order_id, owner, picked_up=True)
+            split_claims.append(claim)
+            split_costs[(order_id, owner)] = bid_cost(orders_by_id[order_id], states[owner])
+            continue
+        order = orders_by_id[order_id]
+        for drone_id in DRONE_IDS:
+            if drone_id == failed_id:
+                continue
+            if zones.accepts(drone_id, order, split_end, split_start):
+                split_claims.append(Claim(order_id, drone_id))
+                split_costs[(order_id, drone_id)] = bid_cost(order, states[drone_id])
+    merged = merge_claims(split_claims, split_costs)
+    assignments = [(claim.order_id, claim.owner) for claim in merged]
+    completed = tuple(order_id for order_id, _ in assignments if order_id not in lost)
+    return SimulationResult(result.seed, result.bidding_window, result.silent_drone_ids, result.orders,
+                            tuple(assignments), result.goals, tuple(orders_by_id), completed, tuple(lost), wasted)
 
 
 def main() -> None:

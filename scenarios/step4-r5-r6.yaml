@@ -1,0 +1,19 @@
+name: step4-r5-r6
+seed: 1729
+fleet:
+  drone_count: 5
+orders:
+  count: 12
+auction:
+  bidding_window: 2.0
+network:
+  max_message_delay: 0.25
+faults:
+  - type: failure
+    drone_id: 5
+    time: 5.0
+  - type: split_merge
+    start: 8.0
+    end: 14.0
+zones:
+  waiting_limit: 4.0

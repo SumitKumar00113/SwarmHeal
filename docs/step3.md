@@ -20,7 +20,7 @@ cp -a "/mnt/c/Users/Sumit Mahaseth/OneDrive/Desktop/PROGRAMMING/Swarm Heal/servi
 cp -a "/mnt/c/Users/Sumit Mahaseth/OneDrive/Desktop/PROGRAMMING/Swarm Heal/services/drone-agent" "$HOME/swarmheal_step3_ws/src/"
 
 cd "$HOME/swarmheal_step3_ws"
-colcon build --symlink-install --base-paths src
+colcon build --base-paths src
 source "$HOME/swarmheal_step3_ws/install/setup.bash"
 ```
 

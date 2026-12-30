@@ -29,11 +29,11 @@ class NetworkEmulator(Node):
         self.positions: dict[int, tuple[float, float, float]] = {}
         self.pending: list[tuple[float, int, int, Envelope]] = []
         self.sequence = 0
-        self.publishers = {
+        self.rx_publishers = {
             drone_id: self.create_publisher(Envelope, f"/swarm/drone{drone_id}/rx", 10)
             for drone_id in range(1, self.drone_count + 1)
         }
-        self.subscriptions = [
+        self.tx_subscriptions = [
             self.create_subscription(
                 Envelope,
                 f"/swarm/drone{drone_id}/tx",
@@ -42,7 +42,7 @@ class NetworkEmulator(Node):
             )
             for drone_id in range(1, self.drone_count + 1)
         ]
-        self.subscriptions.append(
+        self.tx_subscriptions.append(
             self.create_subscription(Envelope, "/swarm/orders/tx", self.route_order, 10)
         )
         self.timer = self.create_timer(0.02, self.deliver_ready)
@@ -81,7 +81,7 @@ class NetworkEmulator(Node):
         now = time.monotonic()
         while self.pending and self.pending[0][0] <= now:
             _, _, destination, msg = heapq.heappop(self.pending)
-            self.publishers[destination].publish(msg)
+            self.rx_publishers[destination].publish(msg)
 
 
 def main() -> None:

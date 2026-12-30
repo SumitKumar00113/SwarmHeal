@@ -19,6 +19,14 @@ class Agent:
         self._orders: dict[str, Order] = {}
         self._bids: dict[str, dict[int, Bid]] = defaultdict(dict)
         self._claims: dict[str, Claim] = {}
+        self._pending_bids: dict[str, dict[int, Bid]] = defaultdict(dict)
+        self._pending_claims: dict[str, list[Claim]] = defaultdict(list)
+        self._initial_claims: set[str] = set()
+
+    @property
+    def accepted_claims(self) -> dict[str, Claim]:
+        """Return the claims currently accepted by this agent."""
+        return dict(self._claims)
 
     def step(
         self,
@@ -38,23 +46,29 @@ class Agent:
 
         for message in received:
             if isinstance(message, Bid):
-                if message.order_id in self._orders and message.order_id not in self._claims:
-                    previous = self._bids[message.order_id].get(message.drone_id)
-                    if previous is None or (message.cost, message.timestamp) < (
-                        previous.cost,
-                        previous.timestamp,
-                    ):
-                        self._bids[message.order_id][message.drone_id] = message
+                if message.order_id not in self._orders:
+                    self._keep_best_bid(self._pending_bids[message.order_id], message)
+                elif message.order_id not in self._claims:
+                    self._keep_best_bid(self._bids[message.order_id], message)
             elif isinstance(message, Claim):
                 order = self._orders.get(message.order_id)
                 if order is None or time < order.created_at + order.bidding_window:
-                    continue
-                previous = self._claims.get(message.order_id)
-                if previous is None or (message.version, -message.owner) > (
-                    previous.version,
-                    -previous.owner,
-                ):
-                    self._claims[message.order_id] = message
+                    self._pending_claims[message.order_id].append(message)
+                else:
+                    self._accept_claim(message, outgoing)
+
+        # Drain messages that arrived before their order became known. Claims
+        # stay buffered until that order's bidding window has also closed.
+        for order_id in tuple(self._pending_bids):
+            if order_id in self._orders:
+                for bid in self._pending_bids.pop(order_id).values():
+                    if order_id not in self._claims:
+                        self._keep_best_bid(self._bids[order_id], bid)
+        for order_id in tuple(self._pending_claims):
+            order = self._orders.get(order_id)
+            if order is not None and time >= order.created_at + order.bidding_window:
+                for claim in self._pending_claims.pop(order_id):
+                    self._accept_claim(claim, outgoing)
 
         # Announce a local bid once when an order becomes known.
         for order_id in sorted(self._orders):
@@ -70,12 +84,12 @@ class Agent:
             bids = self._bids[order_id]
             claim = self._claims.get(order_id)
             window_closed = time >= order.created_at + order.bidding_window
-            if window_closed and bids:
+            # Freeze this agent's initial local decision. Later disagreement
+            # is resolved only by the total ordering in _claim_rank below.
+            if window_closed and bids and order_id not in self._initial_claims:
+                self._initial_claims.add(order_id)
                 winner = choose_winner(bids.values())
-                if claim is None or claim.owner != winner.drone_id:
-                    claim = Claim(order_id=order_id, owner=winner.drone_id)
-                    self._claims[order_id] = claim
-                    outgoing.append(claim)
+                self._accept_claim(Claim(order_id=order_id, owner=winner.drone_id), outgoing)
 
         for order_id in sorted(self._orders, reverse=True):
             claim = self._claims.get(order_id)
@@ -88,3 +102,22 @@ class Agent:
             break
 
         return outgoing, goal
+
+    @staticmethod
+    def _claim_rank(claim: Claim) -> tuple[int, int, int]:
+        """Higher version wins, then lower owner ID, then picked-up state."""
+        return claim.version, -claim.owner, int(claim.picked_up)
+
+    @staticmethod
+    def _keep_best_bid(bids: dict[int, Bid], bid: Bid) -> None:
+        previous = bids.get(bid.drone_id)
+        if previous is None or (bid.cost, bid.timestamp) < (previous.cost, previous.timestamp):
+            bids[bid.drone_id] = bid
+
+    def _accept_claim(self, claim: Claim, outgoing: list[SwarmMessage]) -> None:
+        previous = self._claims.get(claim.order_id)
+        if previous is None or self._claim_rank(claim) > self._claim_rank(previous):
+            self._claims[claim.order_id] = claim
+            # Relay a newly accepted claim so a connected multi-hop group
+            # converges even when some agents missed its first broadcast.
+            outgoing.append(claim)

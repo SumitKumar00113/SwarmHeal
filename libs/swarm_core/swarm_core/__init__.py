@@ -3,6 +3,9 @@
 from .agent import Agent
 from .bidding import bid_cost, choose_winner, make_bid
 from .models import Bid, Claim, DroneState, Order, Point, SwarmMessage
+from .membership import MembershipTracker
+from .merge import merge_claims
+from .zones import HomeZones
 
 __all__ = [
     "Agent",
@@ -15,4 +18,7 @@ __all__ = [
     "bid_cost",
     "choose_winner",
     "make_bid",
+    "MembershipTracker",
+    "HomeZones",
+    "merge_claims",
 ]
