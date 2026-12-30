@@ -34,6 +34,38 @@ def test_plain_auction_baseline_uses_same_seed_and_split_fault() -> None:
     assert swarm.message_loss_rate == plain.message_loss_rate
 
 
+def test_plain_auction_has_no_split_caused_waste_without_claim_change() -> None:
+    path = Path(__file__).parents[3] / "scenarios" / "step4-r5-r6.yaml"
+    plain = run_scenario(path, algorithm="plain", seed_override=1731)
+
+    assert plain.wasted_trips > 0
+    assert dict(plain.wasted_trip_causes)["false failure detection during a split"] == 0
+
+
+def test_split_detection_reassignment_labels_original_claim_waste() -> None:
+    from sim import run
+
+    result = run(
+        seed=3,
+        order_count=1,
+        bidding_window=1.0,
+        silent_drone_ids=(2, 3, 5),
+        failure_time=5.0,
+        failed_drone_id=1,
+        split_start=4.0,
+        split_end=14.0,
+        enable_failure_recovery=True,
+        enable_zones=False,
+        speed_mps=1.0,
+    )
+
+    assert result.assignments == (("order-001", 4),)
+    assert result.eligible_unpicked_jobs == 1
+    assert result.reassigned_jobs == 1
+    assert result.wasted_trips == 1
+    assert dict(result.wasted_trip_causes)["false failure detection during a split"] == 1
+
+
 def test_paired_scenario_comparison_reports_both_algorithms() -> None:
     path = Path(__file__).parents[3] / "scenarios" / "step4-r5-r6.yaml"
     comparison = compare_scenarios(path, seed_count=2, start_seed=2000)

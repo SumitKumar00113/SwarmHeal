@@ -148,6 +148,7 @@ def run(
     lost: set[str] = set()
     wasted_flights: set[tuple[str, int]] = set()
     wasted_cause_by_flight: dict[tuple[str, int], str] = {}
+    split_detection_caused_claim_changes: set[tuple[str, int]] = set()
     dropped_claim_orders: set[str] = set()
     eligible_at_failure: set[str] = set()
     failure_snapshot_taken = False
@@ -214,7 +215,44 @@ def run(
         for drone_id in active_ids:
             if failure_time is not None and drone_id == failed_drone_id and now >= failure_time:
                 continue
-            outgoing, goal = agents[drone_id].step(now, inboxes.pop(drone_id, ()), states[drone_id])
+            agent = agents[drone_id]
+            previous_claims = agent.accepted_claims
+            previous_reassignments = agent.reassigned_order_ids
+            previous_detections = agent.failure_detections
+            outgoing, goal = agent.step(now, inboxes.pop(drone_id, ()), states[drone_id])
+            current_claims = agent.accepted_claims
+            new_reassignments = agent.reassigned_order_ids - previous_reassignments
+            split_detected_ids = {
+                detected_id
+                for detected_id, detected_at in agent.failure_detections.items()
+                if split_start is not None
+                and split_end is not None
+                and split_start <= detected_at < split_end
+            }
+            newly_split_detected_ids = split_detected_ids - previous_detections.keys()
+            for order_id, previous_claim in previous_claims.items():
+                if previous_claim.owner not in split_detected_ids:
+                    continue
+                current_claim = current_claims.get(order_id)
+                claim_was_released = (
+                    current_claim is None and previous_claim.owner in newly_split_detected_ids
+                )
+                claim_was_lost = (
+                    current_claim is not None
+                    and current_claim.lost
+                    and not previous_claim.lost
+                    and previous_claim.owner in newly_split_detected_ids
+                )
+                owner_was_changed_by_recovery = (
+                    order_id in new_reassignments
+                    and current_claim is not None
+                    and current_claim.owner != previous_claim.owner
+                )
+                if claim_was_released or claim_was_lost or owner_was_changed_by_recovery:
+                    flight_key = (order_id, previous_claim.owner)
+                    split_detection_caused_claim_changes.add(flight_key)
+                    if flight_key in wasted_flights:
+                        wasted_cause_by_flight[flight_key] = "false failure detection during a split"
             if goal is not None:
                 last_goals[drone_id] = goal
             for message in outgoing:
@@ -264,14 +302,7 @@ def run(
             if (current is None or current.owner != drone_id or current.lost or failed_carrier):
                 if not bool(flight["picked"]) or order_id not in delivered:
                     order = next(item for item in orders if item.order_id == order_id)
-                    false_failure = any(
-                        detected_id == drone_id
-                        and split_start is not None
-                        and split_end is not None
-                        and split_start <= detected_at < split_end
-                        for observer in agents.values()
-                        for detected_id, detected_at in observer.failure_detections.items()
-                    ) and drone_id != failed_drone_id
+                    false_failure = (order_id, drone_id) in split_detection_caused_claim_changes
                     zone_timeout = (
                         enable_zones
                         and split_start is not None
