@@ -41,6 +41,8 @@ class Agent:
         self._states: dict[int, DroneState] = {}
         self._failure_detections: dict[int, float] = {}
         self._handled_failed: set[int] = set()
+        self._pending_failed_claims: dict[str, Claim] = {}
+        self._reassignment_times: dict[str, float] = {}
         self._last_heartbeat = float("-inf")
         self._split_started: float | None = None
         self.zones = HomeZones(home_zones, waiting_limit) if home_zones else None
@@ -58,6 +60,10 @@ class Agent:
     @property
     def reassigned_order_ids(self) -> frozenset[str]:
         return frozenset(self._reassigned_order_ids)
+
+    @property
+    def reassignment_times(self) -> dict[str, float]:
+        return dict(self._reassignment_times)
 
     def mark_picked_up(self, order_id: str) -> Claim | None:
         claim = self._claims.get(order_id)
@@ -133,14 +139,29 @@ class Agent:
                 for claim in self._pending_claims.pop(order_id):
                     self._accept_claim(claim, outgoing)
 
-        failed_claims = tuple(
-            claim for claim in self._claims.values() if claim.owner in failures_to_handle
+        for claim in self._claims.values():
+            if claim.owner in failures_to_handle:
+                self._pending_failed_claims[claim.order_id] = claim
+        reachable_ids = set(self.membership.drone_ids) - self.membership.failed
+        eligible_claims = tuple(
+            claim
+            for claim in self._pending_failed_claims.values()
+            if not claim.picked_up
+            and (
+                self.zones is None
+                or self.zones.accepts(
+                    self._orders[claim.order_id],
+                    time,
+                    self._failure_detections.get(claim.owner, time),
+                    reachable_ids,
+                )
+            )
         )
         replacements = self.membership.rebid(
-            failed_claims, self._orders, {**self._states, self.drone_id: state}
+            eligible_claims, self._orders, {**self._states, self.drone_id: state}
         )
         replacements_by_order = {claim.order_id: claim for claim in replacements}
-        for failed_claim in failed_claims:
+        for failed_claim in tuple(self._pending_failed_claims.values()):
             if not self.enable_failure_recovery:
                 continue
             if failed_claim.picked_up:
@@ -155,14 +176,19 @@ class Agent:
                 replacement = replacements_by_order.get(failed_claim.order_id)
                 if replacement is not None:
                     self._reassigned_order_ids.add(failed_claim.order_id)
+                    self._reassignment_times.setdefault(failed_claim.order_id, time)
                     self._accept_claim(replace(replacement, sender_id=self.drone_id), outgoing)
+                    self._pending_failed_claims.pop(failed_claim.order_id, None)
 
         # Announce a local bid once when an order becomes known.
         for order_id in sorted(self._orders):
             order = self._orders[order_id]
             if self.zones is not None and self._split_started is not None:
                 if not self.zones.accepts(
-                    self.drone_id, order, time, max(self._split_started, order.created_at)
+                    order,
+                    time,
+                    max(self._split_started, order.created_at),
+                    set(self.membership.drone_ids) - self.membership.failed,
                 ):
                     continue
             if state.drone_id not in self._bids[order_id] and order_id not in self._initial_claims:

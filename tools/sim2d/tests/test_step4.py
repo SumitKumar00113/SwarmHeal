@@ -51,3 +51,14 @@ def test_unpicked_failure_scenario_exercises_agent_rebid_share() -> None:
     assert result.reassigned_jobs == 1
     assert result.reassigned_share == 1.0
     assert result.assignments[0][1] != 5
+
+
+def test_waiting_limit_controls_unpicked_failure_reassignment_delay() -> None:
+    path = Path(__file__).parents[1] / "scenarios" / "unpicked_failure.yaml"
+    short_wait = run_scenario(path, waiting_limit_override=10.0)
+    long_wait = run_scenario(path, waiting_limit_override=20.0)
+
+    assert short_wait.eligible_unpicked_jobs == long_wait.eligible_unpicked_jobs == 1
+    assert short_wait.reassigned_jobs == long_wait.reassigned_jobs == 1
+    assert short_wait.reassignment_delays == (("order-001", 14.5),)
+    assert long_wait.reassignment_delays == (("order-001", 24.5),)

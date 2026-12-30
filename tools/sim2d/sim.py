@@ -36,6 +36,7 @@ class SimulationResult:
     eligible_unpicked_jobs: int = 0
     reassigned_jobs: int = 0
     reassigned_share: float | None = None
+    reassignment_delays: tuple[tuple[str, float], ...] = ()
     claim_disagreements: int = 0
     stranded_orders: tuple[str, ...] = ()
     wasted_trip_causes: tuple[tuple[str, int], ...] = ()
@@ -155,7 +156,18 @@ def run(
     end_time = max(
         max_created + bidding_window + 3.0,
         (split_end or 0.0) + 3.0,
-        (failure_time + 8.0) if failure_time is not None else 0.0,
+        (
+            failure_time + 5.0 + waiting_limit
+            + 2.0 * max(
+                (
+                    dist(a.position, b.position)
+                    for a in states.values()
+                    for b in states.values()
+                ),
+                default=0.0,
+            ) / speed_mps
+            + 2.0
+        ) if failure_time is not None else 0.0,
     )
 
     def split_active(now: float) -> bool:
@@ -311,6 +323,19 @@ def run(
         for order_id in eligible_at_failure
     )
     share = reassigned / len(eligible_at_failure) if eligible_at_failure else 0.0
+    reassignment_time_by_order: dict[str, float] = {}
+    for agent in agents.values():
+        for order_id, reassigned_at in agent.reassignment_times.items():
+            reassignment_time_by_order[order_id] = min(
+                reassignment_time_by_order.get(order_id, reassigned_at), reassigned_at
+            )
+    reassignment_delays = tuple(
+        sorted(
+            (order_id, reassigned_at - failure_time)
+            for order_id, reassigned_at in reassignment_time_by_order.items()
+            if order_id in eligible_at_failure and failure_time is not None
+        )
+    )
     return SimulationResult(
         seed=seed,
         bidding_window=bidding_window,
@@ -337,6 +362,7 @@ def run(
         eligible_unpicked_jobs=len(eligible_at_failure),
         reassigned_jobs=reassigned,
         reassigned_share=share if eligible_at_failure else None,
+        reassignment_delays=reassignment_delays,
         claim_disagreements=disagreements,
         stranded_orders=tuple(order.order_id for order in orders if order.order_id not in delivered),
         wasted_trip_causes=tuple(
@@ -370,6 +396,7 @@ def run_scenario(
     *,
     algorithm: str = "swarm",
     seed_override: int | None = None,
+    waiting_limit_override: float | None = None,
 ) -> SimulationResult:
     if algorithm not in {"swarm", "plain"}:
         raise ValueError("algorithm must be 'swarm' or 'plain'")
@@ -400,7 +427,11 @@ def run_scenario(
         enable_failure_recovery=algorithm == "swarm",
         enable_zones=algorithm == "swarm",
         speed_mps=float(scenario.get("motion", {}).get("speed_mps", 10.0)),
-        waiting_limit=float(zones.get("waiting_limit", 4.0)),
+        waiting_limit=(
+            float(zones.get("waiting_limit", 4.0))
+            if waiting_limit_override is None
+            else waiting_limit_override
+        ),
     )
 
 

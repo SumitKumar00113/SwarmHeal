@@ -5,8 +5,9 @@ def test_home_zone_and_waiting_limit() -> None:
     zones = HomeZones({1: (0.0, 0.0), 2: (10.0, 0.0)}, waiting_limit=4.0)
     order = Order("seeded-zone", (9.0, 0.0), (10.0, 0.0))
     assert zones.home(order.pickup) == 2
-    assert not zones.accepts(1, order, 3.99, 0.0)
-    assert zones.accepts(1, order, 4.0, 0.0)
+    assert not zones.accepts(order, 3.99, 0.0, {1})
+    assert zones.accepts(order, 4.0, 0.0, {1})
+    assert zones.accepts(order, 0.0, 0.0, {1, 2})
 
 
 def test_merge_keeps_picked_up_carrier_else_lowest_cost_then_id() -> None:

@@ -56,3 +56,28 @@ def test_agent_detects_failure_rebids_unpicked_and_marks_picked_parcel_lost() ->
     assert agent.accepted_claims["picked"].lost
     assert any(isinstance(message, Claim) and message.order_id == "unpicked" for message in outgoing)
 
+
+def test_agent_waits_to_rebid_until_home_zone_is_reachable_or_limit_expires() -> None:
+    order = Order("zone-held", (9.0, 0.0), (12.0, 0.0), bidding_window=1.0)
+    zones = {1: (0.0, 0.0), 2: (10.0, 0.0), 3: (-10.0, 0.0)}
+
+    waiting = Agent(1, fleet_ids=(1, 2, 3), heartbeat_timeout=5.0, home_zones=zones, waiting_limit=10.0)
+    own = DroneState(1, (0.0, 0.0))
+    waiting.step(0.0, (order, Heartbeat(2, 0.0, (10.0, 0.0))), own)
+    waiting.step(1.0, (Claim(order.order_id, 2, cost=1.0, sender_id=2),), own)
+    waiting.step(5.0, (), own)
+    assert order.order_id not in waiting.reassigned_order_ids
+    waiting.step(14.99, (), own)
+    assert order.order_id not in waiting.reassigned_order_ids
+    waiting.step(15.0, (), own)
+    assert order.order_id in waiting.reassigned_order_ids
+
+    home_group = Agent(1, fleet_ids=(1, 2, 3), heartbeat_timeout=5.0, home_zones=zones, waiting_limit=40.0)
+    home_order = Order("home-group", (-9.0, 0.0), (-12.0, 0.0), bidding_window=1.0)
+    home_group.step(0.0, (home_order, Heartbeat(2, 0.0, (10.0, 0.0)), Heartbeat(3, 0.0, (-10.0, 0.0))), own)
+    home_group.step(1.0, (Claim(home_order.order_id, 2, cost=1.0, sender_id=2),), own)
+    home_group.step(5.0, (Heartbeat(3, 4.9, (-10.0, 0.0)),), own)
+    # Drone 3, the order's home-zone owner, remains reachable in this group.
+    home_group.step(5.0, (Heartbeat(3, 5.0, (-10.0, 0.0)),), own)
+    assert home_order.order_id in home_group.reassigned_order_ids
+
