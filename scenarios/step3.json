@@ -1,0 +1,7 @@
+{
+  "name": "step3-resilience",
+  "seed": 1729,
+  "fleet": {"drone_count": 5},
+  "orders": {"count": 100, "interval_s": 5.0, "bidding_window_s": 2.0},
+  "network": {"range_m": 100.0, "max_message_delay_s": 0.25, "loss_rate": 0.0}
+}

@@ -25,4 +25,4 @@ Then:
 3. Use a small ROS 2 offboard node to arm, take off, fly one safe waypoint, and land.
 4. Record the exact commands and observed result here before starting swarm-core implementation.
 
-The actual flight remains pending because this preparation environment is Windows and has no Docker CLI, Ubuntu host, or ROS 2 runtime. No flight result is inferred from the scaffold.
+Step 1 passed on the user's Ubuntu system: takeoff, waypoint, and landing completed. Step 2 is complete. The step 3 ROS integration and stopped-agent isolation check are documented in [step3.md](step3.md) and still need to be run on Ubuntu.

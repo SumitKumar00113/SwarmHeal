@@ -1,0 +1,11 @@
+uint8 HEARTBEAT=0
+uint8 ORDER=1
+uint8 BID=2
+uint8 CLAIM=3
+uint8 kind
+int32 sender_id
+int32 target_id
+swarm_msgs/Heartbeat heartbeat
+swarm_msgs/Order order
+swarm_msgs/Bid bid
+swarm_msgs/Claim claim

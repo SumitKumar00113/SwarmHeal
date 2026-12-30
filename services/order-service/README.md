@@ -1,3 +1,3 @@
 # Order service
 
-Publishes scenario orders through the network emulator. Orders must remain available to connected drone agents when the hub is lost.
+Publishes deterministic seeded orders to `/swarm/orders/tx`; the network emulator routes them to the agents. Run with the scenario path using `ros2 run swarm_order_service order_service --scenario PATH`.

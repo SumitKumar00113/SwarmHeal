@@ -1,3 +1,3 @@
 # Network emulator
 
-ROS 2 node that routes each drone's `tx` topic to its `rx` topic while applying configured range, delay, loss, and network splits. It transports messages and does not choose order owners.
+ROS 2 node that routes typed messages through the scenario-configured range, delay, and loss model. Agents publish on `/swarm/droneN/tx` and each subscribes only to `/swarm/droneN/rx`. The step 3 emulator does not implement partitions or failure detection.

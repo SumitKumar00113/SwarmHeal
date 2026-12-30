@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>swarm_order_service</name>
+  <version>0.1.0</version>
+  <description>Seeded order source for the SwarmHeal step 3 baseline.</description>
+  <maintainer email="maintainer@example.com">SwarmHeal</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_python</buildtool_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>swarm_msgs</exec_depend>
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

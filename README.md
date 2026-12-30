@@ -4,7 +4,7 @@ SwarmHeal is a decentralized multi-drone delivery simulation. Each drone runs an
 
 ## Project status
 
-The repository scaffold and stack pins are in place. The first build milestone is still open: start one PX4 x500 SITL vehicle, take off, visit a waypoint, and land under ROS 2 Jazzy on Ubuntu 24.04. This workspace was prepared on Windows without Docker or a ROS runtime, so no flight has been claimed or simulated here.
+Step 1 passed on the user's Ubuntu setup (takeoff, waypoint, and landing), and step 2 is complete. Step 3 now has the typed swarm messages, scenario-driven network emulator, seeded order source, and independent ROS wrappers around `swarm_core`. Build and run it using [docs/step3.md](docs/step3.md); the ROS integration and agent-isolation check still need to be run on Ubuntu.
 
 ## Pinned stack
 

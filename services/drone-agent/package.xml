@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>swarm_drone_agent</name>
+  <version>0.1.0</version>
+  <description>ROS 2 wrapper around the independent swarm_core agent.</description>
+  <maintainer email="maintainer@example.com">SwarmHeal</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_python</buildtool_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>swarm_msgs</exec_depend>
+  <exec_depend>swarm_core</exec_depend>
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>
