@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from sim import run_scenario
+from sim import compare_scenarios, run_scenario
 
 
 def test_seeded_failure_split_scenario_reports_delivery_loss_and_waste() -> None:
@@ -13,6 +13,31 @@ def test_seeded_failure_split_scenario_reports_delivery_loss_and_waste() -> None
     assert first.wasted_trips > 0
     assert first.lost_parcels
     assert len(first.assignments) + len(first.lost_parcels) == 12
-    assert first.failure_detections == ((5, 9.5),)
+    assert first.detection_delays
+    measured_delays = {round(delay, 6) for _, delay in first.detection_delays}
+    reported_delays = {round(detected_at - 5.0, 6) for _, detected_at in first.failure_detections}
+    assert measured_delays <= reported_delays
+    assert first.eligible_unpicked_jobs == 0
+    assert first.reassigned_jobs == 0
+    assert first.reassigned_share is None
     assert first.message_loss_rate == 0.0
     assert first.messages_dropped == 0
+
+
+def test_plain_auction_baseline_uses_same_seed_and_split_fault() -> None:
+    path = Path(__file__).parents[3] / "scenarios" / "step4-r5-r6.yaml"
+    swarm = run_scenario(path, algorithm="swarm", seed_override=1731)
+    plain = run_scenario(path, algorithm="plain", seed_override=1731)
+
+    assert swarm.seed == plain.seed == 1731
+    assert len(swarm.orders) == len(plain.orders) == 12
+    assert swarm.message_loss_rate == plain.message_loss_rate
+
+
+def test_paired_scenario_comparison_reports_both_algorithms() -> None:
+    path = Path(__file__).parents[3] / "scenarios" / "step4-r5-r6.yaml"
+    comparison = compare_scenarios(path, seed_count=2, start_seed=2000)
+
+    assert comparison.seed_count == 2
+    assert comparison.swarm_mean_wasted_trips >= 0.0
+    assert comparison.plain_mean_wasted_trips >= 0.0

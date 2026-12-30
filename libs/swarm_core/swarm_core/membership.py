@@ -30,11 +30,15 @@ class MembershipTracker:
         self.last_seen[drone_id] = time
         self.failed.discard(drone_id)
 
-    def update(self, time: float) -> tuple[int, ...]:
+    def update(self, time: float, *, ignored_ids: Iterable[int] = ()) -> tuple[int, ...]:
         if not math.isfinite(time) or time < 0.0:
             raise ValueError("update time must be finite and nonnegative")
+        ignored = set(ignored_ids)
         for drone_id in self.drone_ids:
-            if drone_id not in self.last_seen or time - self.last_seen[drone_id] >= self.heartbeat_timeout:
+            if drone_id in ignored or drone_id in self.failed:
+                continue
+            self.last_seen.setdefault(drone_id, time)
+            if time - self.last_seen[drone_id] >= self.heartbeat_timeout:
                 self.failed.add(drone_id)
         return tuple(sorted(self.failed))
 
@@ -43,12 +47,20 @@ class MembershipTracker:
         active = [state for did, state in states.items() if did not in self.failed]
         replacements = []
         for claim in claims:
-            if claim.owner not in self.failed or claim.picked_up:
+            if claim.owner not in self.failed or claim.picked_up or claim.lost:
                 continue
             order = orders[claim.order_id]
             if not active:
                 continue
             winner = min(active, key=lambda state: (bid_cost(order, state), state.drone_id))
-            replacements.append(Claim(claim.order_id, winner.drone_id, claim.version + 1, False))
+            replacements.append(
+                Claim(
+                    claim.order_id,
+                    winner.drone_id,
+                    claim.version + 1,
+                    False,
+                    bid_cost(order, winner),
+                )
+            )
         return tuple(replacements)
 

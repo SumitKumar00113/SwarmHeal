@@ -50,6 +50,9 @@ class Claim:
     owner: int
     version: int = 1
     picked_up: bool = False
+    cost: float | None = None
+    sender_id: int | None = None
+    lost: bool = False
 
     def __post_init__(self) -> None:
         if not self.order_id:
@@ -58,6 +61,38 @@ class Claim:
             raise ValueError("owner must be positive")
         if self.version < 1:
             raise ValueError("version must be positive")
+        if self.cost is not None and self.cost < 0:
+            raise ValueError("cost must not be negative")
+        if self.sender_id is not None and self.sender_id < 1:
+            raise ValueError("sender_id must be positive")
+
+
+@dataclass(frozen=True, slots=True)
+class Heartbeat:
+    drone_id: int
+    timestamp: float
+    position: Point
+
+    def __post_init__(self) -> None:
+        if self.drone_id < 1:
+            raise ValueError("drone_id must be positive")
+        if self.timestamp < 0.0:
+            raise ValueError("timestamp must be nonnegative")
+        if not self.position:
+            raise ValueError("position must have at least one coordinate")
+
+
+@dataclass(frozen=True, slots=True)
+class NetworkState:
+    """A network-emulator notice delivered to agents when a split changes."""
+
+    split: bool
+    timestamp: float
+    groups: tuple[tuple[int, ...], ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.timestamp < 0.0:
+            raise ValueError("timestamp must be nonnegative")
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,4 +111,4 @@ class DroneState:
             raise ValueError("battery must be between 0 and 100")
 
 
-SwarmMessage: TypeAlias = Order | Bid | Claim
+SwarmMessage: TypeAlias = Order | Bid | Claim | Heartbeat | NetworkState

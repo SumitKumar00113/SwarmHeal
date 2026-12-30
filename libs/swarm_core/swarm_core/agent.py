@@ -3,16 +3,28 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from dataclasses import replace
 
 from .bidding import choose_winner, make_bid
-from .models import Bid, Claim, DroneState, Order, Point, SwarmMessage
+from .membership import MembershipTracker
+from .models import Bid, Claim, DroneState, Heartbeat, NetworkState, Order, Point, SwarmMessage
+from .zones import HomeZones
 
 
 class Agent:
     """A drone agent that uses only its own state and delivered inbox messages."""
 
-    def __init__(self, drone_id: int) -> None:
+    def __init__(
+        self,
+        drone_id: int,
+        *,
+        fleet_ids: Iterable[int] = (1, 2, 3, 4, 5),
+        heartbeat_timeout: float = 5.0,
+        home_zones: Mapping[int, Point] | None = None,
+        waiting_limit: float = 4.0,
+        enable_failure_recovery: bool = True,
+    ) -> None:
         if drone_id < 1:
             raise ValueError("drone_id must be positive")
         self.drone_id = drone_id
@@ -22,11 +34,39 @@ class Agent:
         self._pending_bids: dict[str, dict[int, Bid]] = defaultdict(dict)
         self._pending_claims: dict[str, list[Claim]] = defaultdict(list)
         self._initial_claims: set[str] = set()
+        self._claim_senders: dict[str, dict[int, tuple[int, int, int, float, int, int]]] = defaultdict(dict)
+        self._last_claim_broadcast: dict[str, float] = {}
+        self._reassigned_order_ids: set[str] = set()
+        self.membership = MembershipTracker(fleet_ids, heartbeat_timeout)
+        self._states: dict[int, DroneState] = {}
+        self._failure_detections: dict[int, float] = {}
+        self._handled_failed: set[int] = set()
+        self._last_heartbeat = float("-inf")
+        self._split_started: float | None = None
+        self._network_groups: tuple[tuple[int, ...], ...] = ()
+        self.zones = HomeZones(home_zones, waiting_limit) if home_zones else None
+        self.enable_failure_recovery = enable_failure_recovery
 
     @property
     def accepted_claims(self) -> dict[str, Claim]:
         """Return the claims currently accepted by this agent."""
         return dict(self._claims)
+
+    @property
+    def failure_detections(self) -> dict[int, float]:
+        return dict(self._failure_detections)
+
+    @property
+    def reassigned_order_ids(self) -> frozenset[str]:
+        return frozenset(self._reassigned_order_ids)
+
+    def mark_picked_up(self, order_id: str) -> Claim | None:
+        claim = self._claims.get(order_id)
+        if claim is None or claim.owner != self.drone_id or claim.picked_up or claim.lost:
+            return None
+        picked = replace(claim, version=claim.version + 1, picked_up=True, sender_id=self.drone_id)
+        self._claims[order_id] = picked
+        return picked
 
     def step(
         self,
@@ -43,6 +83,33 @@ class Agent:
         for message in received:
             if isinstance(message, Order):
                 self._orders[message.order_id] = message
+            elif isinstance(message, Heartbeat):
+                self.membership.heartbeat(message.drone_id, message.timestamp)
+                self._handled_failed.discard(message.drone_id)
+                previous = self._states.get(message.drone_id)
+                if previous is None or message.timestamp >= self.membership.last_seen.get(message.drone_id, 0.0):
+                    self._states[message.drone_id] = DroneState(message.drone_id, message.position)
+            elif isinstance(message, NetworkState):
+                self._split_started = message.timestamp if message.split else None
+                self._network_groups = message.groups if message.split else ()
+
+        self.membership.heartbeat(self.drone_id, time)
+        if self._last_heartbeat + 0.5 <= time:
+            outgoing.append(Heartbeat(self.drone_id, time, state.position))
+            self._last_heartbeat = time
+
+        ignored_ids: set[int] = set()
+        if self._network_groups:
+            own_group = next(
+                (set(group) for group in self._network_groups if self.drone_id in group),
+                {self.drone_id},
+            )
+            ignored_ids = set(self.membership.drone_ids) - own_group
+        newly_failed = self.membership.update(time, ignored_ids=ignored_ids)
+        for failed_id in newly_failed:
+            self._failure_detections.setdefault(failed_id, time)
+        failures_to_handle = set(newly_failed) - self._handled_failed
+        self._handled_failed.update(failures_to_handle)
 
         for message in received:
             if isinstance(message, Bid):
@@ -51,6 +118,8 @@ class Agent:
                 elif message.order_id not in self._claims:
                     self._keep_best_bid(self._bids[message.order_id], message)
             elif isinstance(message, Claim):
+                if message.sender_id is not None:
+                    self._claim_senders[message.order_id][message.sender_id] = self._claim_rank(message)
                 order = self._orders.get(message.order_id)
                 if order is None or time < order.created_at + order.bidding_window:
                     self._pending_claims[message.order_id].append(message)
@@ -70,9 +139,38 @@ class Agent:
                 for claim in self._pending_claims.pop(order_id):
                     self._accept_claim(claim, outgoing)
 
+        failed_claims = tuple(
+            claim for claim in self._claims.values() if claim.owner in failures_to_handle
+        )
+        replacements = self.membership.rebid(
+            failed_claims, self._orders, {**self._states, self.drone_id: state}
+        )
+        replacements_by_order = {claim.order_id: claim for claim in replacements}
+        for failed_claim in failed_claims:
+            if not self.enable_failure_recovery:
+                continue
+            if failed_claim.picked_up:
+                lost_claim = replace(
+                    failed_claim,
+                    version=failed_claim.version + 1,
+                    lost=True,
+                    sender_id=self.drone_id,
+                )
+                self._accept_claim(lost_claim, outgoing)
+            else:
+                replacement = replacements_by_order.get(failed_claim.order_id)
+                if replacement is not None:
+                    self._reassigned_order_ids.add(failed_claim.order_id)
+                    self._accept_claim(replace(replacement, sender_id=self.drone_id), outgoing)
+
         # Announce a local bid once when an order becomes known.
         for order_id in sorted(self._orders):
             order = self._orders[order_id]
+            if self.zones is not None and self._split_started is not None:
+                if not self.zones.accepts(
+                    self.drone_id, order, time, max(self._split_started, order.created_at)
+                ):
+                    continue
             if state.drone_id not in self._bids[order_id] and order_id not in self._initial_claims:
                 own_bid = make_bid(order, state, time)
                 self._bids[order_id][state.drone_id] = own_bid
@@ -89,7 +187,32 @@ class Agent:
             if window_closed and bids and order_id not in self._initial_claims:
                 self._initial_claims.add(order_id)
                 winner = choose_winner(bids.values())
-                self._accept_claim(Claim(order_id=order_id, owner=winner.drone_id), outgoing)
+                self._accept_claim(
+                    Claim(
+                        order_id=order_id,
+                        owner=winner.drone_id,
+                        cost=winner.cost,
+                        sender_id=self.drone_id,
+                    ),
+                    outgoing,
+                )
+
+        # Retry claims over lossy links until claims from every live member
+        # have been observed. Once the connected group has exchanged claims,
+        # no further claim traffic is generated.
+        live_ids = set(self.membership.drone_ids) - self.membership.failed
+        for order_id, claim in self._claims.items():
+            accepted_rank = self._claim_rank(claim)
+            if any(
+                sender_id not in self._claim_senders[order_id]
+                or self._claim_senders[order_id][sender_id] < accepted_rank
+                for sender_id in live_ids
+            ):
+                last_sent = self._last_claim_broadcast.get(order_id, float("-inf"))
+                if time - last_sent >= 1.0:
+                    outgoing.append(replace(claim, sender_id=self.drone_id))
+                    self._claim_senders[order_id][self.drone_id] = accepted_rank
+                    self._last_claim_broadcast[order_id] = time
 
         for order_id in sorted(self._orders, reverse=True):
             claim = self._claims.get(order_id)
@@ -103,10 +226,16 @@ class Agent:
 
         return outgoing, goal
 
-    @staticmethod
-    def _claim_rank(claim: Claim) -> tuple[int, int, int]:
-        """Higher version wins, then lower owner ID, then picked-up state."""
-        return claim.version, -claim.owner, int(claim.picked_up)
+    def _claim_rank(self, claim: Claim) -> tuple[int, int, int, float, int, int]:
+        """Lost/picked states are sticky; live unpicked claims use cost then ID."""
+        cost = float("inf") if claim.cost is None else claim.cost
+        valid_owner = int(
+            claim.picked_up
+            or claim.lost
+            or not self.enable_failure_recovery
+            or claim.owner not in self.membership.failed
+        )
+        return int(claim.lost), int(claim.picked_up), valid_owner, -cost, -claim.owner, claim.version
 
     @staticmethod
     def _keep_best_bid(bids: dict[int, Bid], bid: Bid) -> None:
@@ -118,6 +247,8 @@ class Agent:
         previous = self._claims.get(claim.order_id)
         if previous is None or self._claim_rank(claim) > self._claim_rank(previous):
             self._claims[claim.order_id] = claim
+            self._claim_senders[claim.order_id][self.drone_id] = self._claim_rank(claim)
             # Relay a newly accepted claim so a connected multi-hop group
             # converges even when some agents missed its first broadcast.
-            outgoing.append(claim)
+            outgoing.append(replace(claim, sender_id=self.drone_id))
+            self._last_claim_broadcast[claim.order_id] = 0.0

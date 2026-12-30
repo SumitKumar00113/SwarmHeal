@@ -43,3 +43,19 @@ def test_seeded_message_loss_is_repeatable_and_merge_keeps_one_owner() -> None:
     assert first.messages_dropped > 0
     assert len(first.assignments) == 16
     assert all(1 <= owner <= 5 for _, owner in first.assignments)
+
+
+def test_split_claims_reconcile_through_delayed_lossy_agent_messages() -> None:
+    result = run(
+        seed=881,
+        order_count=4,
+        bidding_window=2.0,
+        max_message_delay=0.25,
+        message_loss_rate=0.2,
+        split_start=2.0,
+        split_end=6.0,
+    )
+
+    assert result.messages_dropped > 0
+    assert len(result.assignments) == 4
+    assert result.claim_disagreements == 0

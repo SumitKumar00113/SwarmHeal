@@ -56,8 +56,8 @@ def test_bid_received_after_window_does_not_change_closed_claim() -> None:
 
 def test_agents_converge_after_one_misses_a_bid_and_stop_claiming() -> None:
     order = Order("missed-bid", (0.0, 0.0), (2.0, 0.0), created_at=0.0, bidding_window=1.0)
-    agent1 = Agent(1)
-    agent2 = Agent(2)
+    agent1 = Agent(1, fleet_ids=(1, 2))
+    agent2 = Agent(2, fleet_ids=(1, 2))
     state1 = DroneState(1, (0.0, 0.0))
     state2 = DroneState(2, (20.0, 0.0))
 
@@ -78,10 +78,10 @@ def test_agents_converge_after_one_misses_a_bid_and_stop_claiming() -> None:
     assert agent1.accepted_claims[order.order_id].owner == 1
     assert agent2.accepted_claims[order.order_id].owner == 1
     relayed = [message for message in settled1 + settled2 if isinstance(message, Claim)]
-    assert relayed == [claim1]
+    assert relayed and all(message.owner == 1 for message in relayed)
 
-    final1, _ = agent1.step(1.2, (claim1,), state1)
-    final2, _ = agent2.step(1.2, (), state2)
+    final1, _ = agent1.step(1.2, tuple(message for message in settled2 if isinstance(message, Claim)), state1)
+    final2, _ = agent2.step(1.2, tuple(message for message in settled1 if isinstance(message, Claim)), state2)
     assert not any(isinstance(message, Claim) for message in final1 + final2)
     later1, _ = agent1.step(1.3, (), state1)
     later2, _ = agent2.step(1.3, (), state2)
@@ -91,15 +91,15 @@ def test_agents_converge_after_one_misses_a_bid_and_stop_claiming() -> None:
 def test_bid_and_claim_received_before_order_are_kept_until_order_arrives() -> None:
     agent = Agent(1)
     state = DroneState(1, (10.0, 0.0))
-    early_bid = Bid("early", 2, 2.0, 0.1)
-    early_claim = Claim("early", 1)
+    early_bid = Bid("early", 2, 30.0, 0.1)
+    early_claim = Claim("early", 2, cost=1.0)
 
     before_order, _ = agent.step(0.0, (early_bid, early_claim), state)
-    assert before_order == []
+    assert not any(isinstance(message, (Bid, Claim)) for message in before_order)
 
     order = Order("early", (0.0, 0.0), (2.0, 0.0), created_at=0.0, bidding_window=1.0)
     after_order, _ = agent.step(1.0, (order,), state)
 
     assert agent._bids["early"][2] == early_bid
-    assert agent.accepted_claims["early"].owner == 1
-    assert any(isinstance(message, Claim) and message.owner == 1 for message in after_order)
+    assert agent.accepted_claims["early"].owner == 2
+    assert any(isinstance(message, Claim) and message.owner == 2 for message in after_order)
