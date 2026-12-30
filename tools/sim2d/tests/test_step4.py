@@ -41,3 +41,13 @@ def test_paired_scenario_comparison_reports_both_algorithms() -> None:
     assert comparison.seed_count == 2
     assert comparison.swarm_mean_wasted_trips >= 0.0
     assert comparison.plain_mean_wasted_trips >= 0.0
+
+
+def test_unpicked_failure_scenario_exercises_agent_rebid_share() -> None:
+    path = Path(__file__).parents[1] / "scenarios" / "unpicked_failure.yaml"
+    result = run_scenario(path)
+
+    assert result.eligible_unpicked_jobs == 1
+    assert result.reassigned_jobs == 1
+    assert result.reassigned_share == 1.0
+    assert result.assignments[0][1] != 5

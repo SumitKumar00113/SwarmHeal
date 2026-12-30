@@ -8,7 +8,7 @@ from dataclasses import replace
 
 from .bidding import choose_winner, make_bid
 from .membership import MembershipTracker
-from .models import Bid, Claim, DroneState, Heartbeat, NetworkState, Order, Point, SwarmMessage
+from .models import Bid, Claim, DroneState, Heartbeat, Order, Point, SwarmMessage
 from .zones import HomeZones
 
 
@@ -43,7 +43,6 @@ class Agent:
         self._handled_failed: set[int] = set()
         self._last_heartbeat = float("-inf")
         self._split_started: float | None = None
-        self._network_groups: tuple[tuple[int, ...], ...] = ()
         self.zones = HomeZones(home_zones, waiting_limit) if home_zones else None
         self.enable_failure_recovery = enable_failure_recovery
 
@@ -84,32 +83,27 @@ class Agent:
             if isinstance(message, Order):
                 self._orders[message.order_id] = message
             elif isinstance(message, Heartbeat):
+                was_failed = message.drone_id in self.membership.failed
                 self.membership.heartbeat(message.drone_id, message.timestamp)
                 self._handled_failed.discard(message.drone_id)
+                if was_failed:
+                    self._split_started = None
                 previous = self._states.get(message.drone_id)
                 if previous is None or message.timestamp >= self.membership.last_seen.get(message.drone_id, 0.0):
                     self._states[message.drone_id] = DroneState(message.drone_id, message.position)
-            elif isinstance(message, NetworkState):
-                self._split_started = message.timestamp if message.split else None
-                self._network_groups = message.groups if message.split else ()
 
         self.membership.heartbeat(self.drone_id, time)
         if self._last_heartbeat + 0.5 <= time:
             outgoing.append(Heartbeat(self.drone_id, time, state.position))
             self._last_heartbeat = time
 
-        ignored_ids: set[int] = set()
-        if self._network_groups:
-            own_group = next(
-                (set(group) for group in self._network_groups if self.drone_id in group),
-                {self.drone_id},
-            )
-            ignored_ids = set(self.membership.drone_ids) - own_group
-        newly_failed = self.membership.update(time, ignored_ids=ignored_ids)
+        newly_failed = self.membership.update(time)
         for failed_id in newly_failed:
             self._failure_detections.setdefault(failed_id, time)
         failures_to_handle = set(newly_failed) - self._handled_failed
         self._handled_failed.update(failures_to_handle)
+        if failures_to_handle and self.zones is not None and self._split_started is None:
+            self._split_started = time
 
         for message in received:
             if isinstance(message, Bid):

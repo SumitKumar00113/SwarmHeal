@@ -12,7 +12,7 @@ from math import dist
 from pathlib import Path
 from typing import Any, Iterable
 
-from swarm_core import Agent, DroneState, NetworkState, Order, Point
+from swarm_core import Agent, Claim, DroneState, Order, Point
 
 DRONE_IDS = (1, 2, 3, 4, 5)
 
@@ -37,6 +37,8 @@ class SimulationResult:
     reassigned_jobs: int = 0
     reassigned_share: float | None = None
     claim_disagreements: int = 0
+    stranded_orders: tuple[str, ...] = ()
+    wasted_trip_causes: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +55,12 @@ class ScenarioComparison:
     max_detection_delay_s: float
     swarm_claim_disagreements: int
     plain_claim_disagreements: int
+    swarm_orders_delivered: int
+    swarm_orders_stranded: int
+    plain_orders_delivered: int
+    plain_orders_stranded: int
+    swarm_wasted_trip_causes: tuple[tuple[str, int], ...]
+    plain_wasted_trip_causes: tuple[tuple[str, int], ...]
 
 
 def generate_orders(
@@ -138,9 +146,10 @@ def run(
     delivered: set[str] = set()
     lost: set[str] = set()
     wasted_flights: set[tuple[str, int]] = set()
+    wasted_cause_by_flight: dict[tuple[str, int], str] = {}
+    dropped_claim_orders: set[str] = set()
     eligible_at_failure: set[str] = set()
     failure_snapshot_taken = False
-    emitted_network_states: set[tuple[bool, float]] = set()
     split_groups = (tuple(DRONE_IDS[:3]), tuple(DRONE_IDS[3:]))
     max_created = max((order.created_at for order in orders), default=0.0)
     end_time = max(
@@ -152,26 +161,28 @@ def run(
     def split_active(now: float) -> bool:
         return split_start is not None and split_end is not None and split_start <= now < split_end
 
-    def route(sender_id: int, message: object, now: float, *, control: bool = False) -> None:
+    def route(sender_id: int, message: object, now: float) -> None:
         nonlocal sequence, messages_dropped
         for receiver_id in active_ids:
             if receiver_id == sender_id or (failure_time is not None and receiver_id == failed_drone_id and now >= failure_time):
                 continue
-            if not control and sender_id > 0 and split_active(now):
+            if sender_id > 0 and split_active(now):
                 sender_group = next((g for g in split_groups if sender_id in g), ())
                 receiver_group = next((g for g in split_groups if receiver_id in g), ())
                 if sender_group != receiver_group:
                     continue
             if loss_rng.random() < message_loss_rate:
                 messages_dropped += 1
+                if isinstance(message, Claim):
+                    dropped_claim_orders.add(message.order_id)
                 continue
             delay = delay_rng.uniform(0.0, max_message_delay)
             sequence += 1
             heapq.heappush(queue, (now + delay, sequence, receiver_id, message))
 
-    def send_network_state(now: float, is_split: bool) -> None:
-        state = NetworkState(is_split, now, split_groups if is_split else ())
-        route(0, state, now, control=True)
+    def record_waste(flight_key: tuple[str, int], cause: str) -> None:
+        wasted_flights.add(flight_key)
+        wasted_cause_by_flight.setdefault(flight_key, cause)
 
     order_index = 0
     tick = 0.25
@@ -180,13 +191,6 @@ def run(
         while queue and queue[0][0] <= now:
             _, _, receiver, message = heapq.heappop(queue)
             inboxes[receiver].append(message)
-
-        if split_start is not None and now >= split_start and (True, split_start) not in emitted_network_states:
-            send_network_state(now, True)
-            emitted_network_states.add((True, split_start))
-        if split_end is not None and now >= split_end and (False, split_end) not in emitted_network_states:
-            send_network_state(now, False)
-            emitted_network_states.add((False, split_end))
 
         while order_index < len(orders) and orders[order_index].created_at <= now:
             order = orders[order_index]
@@ -246,10 +250,33 @@ def run(
             current = agents[drone_id].accepted_claims.get(order_id)
             failed_carrier = failure_time is not None and drone_id == failed_drone_id and now >= failure_time
             if (current is None or current.owner != drone_id or current.lost or failed_carrier):
-                if not bool(flight["picked"]):
-                    wasted_flights.add(flight_key)
-                elif order_id not in delivered and (current is None or current.lost or failed_carrier):
-                    wasted_flights.add(flight_key)
+                if not bool(flight["picked"]) or order_id not in delivered:
+                    order = next(item for item in orders if item.order_id == order_id)
+                    false_failure = any(
+                        detected_id == drone_id
+                        and split_start is not None
+                        and split_end is not None
+                        and split_start <= detected_at < split_end
+                        for observer in agents.values()
+                        for detected_id, detected_at in observer.failure_detections.items()
+                    ) and drone_id != failed_drone_id
+                    zone_timeout = (
+                        enable_zones
+                        and split_start is not None
+                        and split_end is not None
+                        and split_start <= now < split_end
+                        and min(centers, key=lambda did: (dist(order.pickup, centers[did]), did)) != drone_id
+                        and now - max(split_start, order.created_at) >= agents[drone_id].zones.waiting_limit
+                    )
+                    if false_failure:
+                        cause = "false failure detection during a split"
+                    elif zone_timeout:
+                        cause = "zone timeout"
+                    elif order_id in dropped_claim_orders:
+                        cause = "lost claims"
+                    else:
+                        cause = "other"
+                    record_waste(flight_key, cause)
 
     # Run a final few delivery/claim ticks through the same agent message path.
     final_owners: dict[str, set[int]] = defaultdict(set)
@@ -260,6 +287,8 @@ def run(
         if claim.lost
     )
     for agent in agents.values():
+        if failure_time is not None and agent.drone_id == failed_drone_id:
+            continue
         for order_id, claim in agent.accepted_claims.items():
             final_owners[order_id].add(claim.owner)
     disagreements = sum(len(owners) > 1 for owners in final_owners.values())
@@ -309,6 +338,16 @@ def run(
         reassigned_jobs=reassigned,
         reassigned_share=share if eligible_at_failure else None,
         claim_disagreements=disagreements,
+        stranded_orders=tuple(order.order_id for order in orders if order.order_id not in delivered),
+        wasted_trip_causes=tuple(
+            (cause, sum(value == cause for value in wasted_cause_by_flight.values()))
+            for cause in (
+                "zone timeout",
+                "false failure detection during a split",
+                "lost claims",
+                "other",
+            )
+        ),
     )
 
 
@@ -388,6 +427,7 @@ def compare_scenarios(
     reassigned = sum(result.reassigned_jobs for result in swarm_results)
     swarm_waste = sum(result.wasted_trips for result in swarm_results)
     plain_waste = sum(result.wasted_trips for result in plain_results)
+    causes = ("zone timeout", "false failure detection during a split", "lost claims", "other")
     return ScenarioComparison(
         seed_count=seed_count,
         swarm_mean_wasted_trips=swarm_waste / seed_count,
@@ -401,6 +441,18 @@ def compare_scenarios(
         max_detection_delay_s=max(delays, default=0.0),
         swarm_claim_disagreements=sum(result.claim_disagreements for result in swarm_results),
         plain_claim_disagreements=sum(result.claim_disagreements for result in plain_results),
+        swarm_wasted_trip_causes=tuple(
+            (cause, sum(dict(result.wasted_trip_causes).get(cause, 0) for result in swarm_results))
+            for cause in causes
+        ),
+        plain_wasted_trip_causes=tuple(
+            (cause, sum(dict(result.wasted_trip_causes).get(cause, 0) for result in plain_results))
+            for cause in causes
+        ),
+        swarm_orders_delivered=sum(len(result.deliveries) for result in swarm_results),
+        swarm_orders_stranded=sum(len(result.stranded_orders) for result in swarm_results),
+        plain_orders_delivered=sum(len(result.deliveries) for result in plain_results),
+        plain_orders_stranded=sum(len(result.stranded_orders) for result in plain_results),
     )
 
 def main() -> None:

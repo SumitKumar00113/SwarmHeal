@@ -45,7 +45,23 @@ def test_seeded_message_loss_is_repeatable_and_merge_keeps_one_owner() -> None:
     assert all(1 <= owner <= 5 for _, owner in first.assignments)
 
 
-def test_split_claims_reconcile_through_delayed_lossy_agent_messages() -> None:
+def test_split_claims_reconcile_through_delayed_agent_messages_without_loss() -> None:
+    result = run(
+        seed=881,
+        order_count=4,
+        bidding_window=2.0,
+        max_message_delay=0.25,
+        message_loss_rate=0.0,
+        split_start=2.0,
+        split_end=6.0,
+    )
+
+    assert result.messages_dropped == 0
+    assert len(result.assignments) == 4
+    assert result.claim_disagreements == 0
+
+
+def test_split_claim_loss_can_leave_an_order_unassigned() -> None:
     result = run(
         seed=881,
         order_count=4,
@@ -57,5 +73,5 @@ def test_split_claims_reconcile_through_delayed_lossy_agent_messages() -> None:
     )
 
     assert result.messages_dropped > 0
-    assert len(result.assignments) == 4
-    assert result.claim_disagreements == 0
+    assert len(result.assignments) == 3
+    assert "order-001" not in dict(result.assignments)

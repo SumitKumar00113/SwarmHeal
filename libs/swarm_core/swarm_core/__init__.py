@@ -2,7 +2,7 @@
 
 from .agent import Agent
 from .bidding import bid_cost, choose_winner, make_bid
-from .models import Bid, Claim, DroneState, Heartbeat, NetworkState, Order, Point, SwarmMessage
+from .models import Bid, Claim, DroneState, Heartbeat, Order, Point, SwarmMessage
 from .membership import MembershipTracker
 from .merge import merge_claims
 from .zones import HomeZones
@@ -13,7 +13,6 @@ __all__ = [
     "Claim",
     "DroneState",
     "Heartbeat",
-    "NetworkState",
     "Order",
     "Point",
     "SwarmMessage",

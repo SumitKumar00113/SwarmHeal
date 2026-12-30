@@ -1,0 +1,19 @@
+name: unpicked-job-failure
+seed: 1729
+fleet:
+  drone_count: 5
+orders:
+  count: 1
+auction:
+  bidding_window: 2.0
+network:
+  max_message_delay: 0.25
+  loss_rate: 0.0
+faults:
+  - type: failure
+    drone_id: 5
+    time: 5.0
+motion:
+  speed_mps: 1.0
+zones:
+  waiting_limit: 4.0

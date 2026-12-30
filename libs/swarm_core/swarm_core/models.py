@@ -83,19 +83,6 @@ class Heartbeat:
 
 
 @dataclass(frozen=True, slots=True)
-class NetworkState:
-    """A network-emulator notice delivered to agents when a split changes."""
-
-    split: bool
-    timestamp: float
-    groups: tuple[tuple[int, ...], ...] = ()
-
-    def __post_init__(self) -> None:
-        if self.timestamp < 0.0:
-            raise ValueError("timestamp must be nonnegative")
-
-
-@dataclass(frozen=True, slots=True)
 class DroneState:
     drone_id: int
     position: Point
@@ -111,4 +98,4 @@ class DroneState:
             raise ValueError("battery must be between 0 and 100")
 
 
-SwarmMessage: TypeAlias = Order | Bid | Claim | Heartbeat | NetworkState
+SwarmMessage: TypeAlias = Order | Bid | Claim | Heartbeat
