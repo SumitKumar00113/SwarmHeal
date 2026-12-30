@@ -16,6 +16,7 @@ class Order:
     priority: int = 1
     created_at: float = 0.0
     bidding_window: float = 5.0
+    payload_kg: float = 0.0
 
     def __post_init__(self) -> None:
         if not self.order_id:
@@ -26,6 +27,8 @@ class Order:
             raise ValueError("priority must be at least 1")
         if self.bidding_window <= 0.0:
             raise ValueError("bidding_window must be positive")
+        if self.payload_kg < 0.0:
+            raise ValueError("payload_kg must be nonnegative")
 
 
 @dataclass(frozen=True, slots=True)

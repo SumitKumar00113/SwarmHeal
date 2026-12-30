@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import replace
 
 from .bidding import choose_winner, make_bid
+from .energy import EnergyModel
 from .membership import MembershipTracker
 from .models import Bid, Claim, DroneState, Heartbeat, Order, Point, SwarmMessage
 from .zones import HomeZones
@@ -24,6 +25,11 @@ class Agent:
         home_zones: Mapping[int, Point] | None = None,
         waiting_limit: float = 20.0,
         enable_failure_recovery: bool = True,
+        depot: Point = (0.0, 0.0),
+        safety_reserve_percent: float = 20.0,
+        wind_speed_mps: float = 0.0,
+        wind_direction_rad: float = 0.0,
+        energy_model: EnergyModel | None = None,
     ) -> None:
         if drone_id < 1:
             raise ValueError("drone_id must be positive")
@@ -47,6 +53,15 @@ class Agent:
         self._split_started: float | None = None
         self.zones = HomeZones(home_zones, waiting_limit) if home_zones else None
         self.enable_failure_recovery = enable_failure_recovery
+        if not 0.0 <= safety_reserve_percent <= 100.0:
+            raise ValueError("safety reserve must be between 0 and 100 percent")
+        if wind_speed_mps < 0.0:
+            raise ValueError("wind speed must be nonnegative")
+        self.depot = depot
+        self.safety_reserve_percent = safety_reserve_percent
+        self.wind_speed_mps = wind_speed_mps
+        self.wind_direction_rad = wind_direction_rad
+        self.energy_model = energy_model or EnergyModel()
 
     @property
     def accepted_claims(self) -> dict[str, Claim]:
@@ -192,6 +207,16 @@ class Agent:
                 ):
                     continue
             if state.drone_id not in self._bids[order_id] and order_id not in self._initial_claims:
+                required_energy = self.energy_model.job_energy_percent(
+                    state.position,
+                    order,
+                    self.depot,
+                    self.wind_speed_mps,
+                    self.wind_direction_rad,
+                    noise_seed=self.drone_id * 1_000_003 + sum(map(ord, order_id)),
+                )
+                if state.battery - required_energy < self.safety_reserve_percent:
+                    continue
                 own_bid = make_bid(order, state, time)
                 self._bids[order_id][state.drone_id] = own_bid
                 outgoing.append(own_bid)
