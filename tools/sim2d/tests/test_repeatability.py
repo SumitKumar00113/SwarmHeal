@@ -33,3 +33,13 @@ def test_agents_agree_when_bid_messages_are_delayed_within_the_window() -> None:
 
     assert len(result.assignments) == 12
     assert all(1 <= owner <= 5 for _, owner in result.assignments)
+
+
+def test_seeded_message_loss_is_repeatable_and_merge_keeps_one_owner() -> None:
+    first = run(seed=31415, order_count=16, message_loss_rate=0.35)
+    second = run(seed=31415, order_count=16, message_loss_rate=0.35)
+
+    assert first == second
+    assert first.messages_dropped > 0
+    assert len(first.assignments) == 16
+    assert all(1 <= owner <= 5 for _, owner in first.assignments)

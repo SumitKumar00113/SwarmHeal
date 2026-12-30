@@ -92,7 +92,7 @@ def test_bid_and_claim_received_before_order_are_kept_until_order_arrives() -> N
     agent = Agent(1)
     state = DroneState(1, (10.0, 0.0))
     early_bid = Bid("early", 2, 2.0, 0.1)
-    early_claim = Claim("early", 2)
+    early_claim = Claim("early", 1)
 
     before_order, _ = agent.step(0.0, (early_bid, early_claim), state)
     assert before_order == []
@@ -101,5 +101,5 @@ def test_bid_and_claim_received_before_order_are_kept_until_order_arrives() -> N
     after_order, _ = agent.step(1.0, (order,), state)
 
     assert agent._bids["early"][2] == early_bid
-    assert agent.accepted_claims["early"].owner == 2
-    assert any(isinstance(message, Claim) and message.owner == 2 for message in after_order)
+    assert agent.accepted_claims["early"].owner == 1
+    assert any(isinstance(message, Claim) and message.owner == 1 for message in after_order)

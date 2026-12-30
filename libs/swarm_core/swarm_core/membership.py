@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import math
 from collections.abc import Iterable, Mapping
 
 from .bidding import bid_cost
@@ -14,6 +14,8 @@ class MembershipTracker:
         self.drone_ids = tuple(sorted(set(drone_ids)))
         if not self.drone_ids or any(i < 1 for i in self.drone_ids):
             raise ValueError("drone_ids must contain positive IDs")
+        if not math.isfinite(heartbeat_timeout) or heartbeat_timeout <= 0.0:
+            raise ValueError("heartbeat_timeout must be finite and positive")
         self.heartbeat_timeout = heartbeat_timeout
         self.last_seen: dict[int, float] = {}
         self.failed: set[int] = set()
@@ -21,10 +23,16 @@ class MembershipTracker:
     def heartbeat(self, drone_id: int, time: float) -> None:
         if drone_id not in self.drone_ids:
             raise ValueError("unknown drone")
+        if not math.isfinite(time) or time < 0.0:
+            raise ValueError("heartbeat time must be finite and nonnegative")
+        if time < self.last_seen.get(drone_id, float("-inf")):
+            return
         self.last_seen[drone_id] = time
         self.failed.discard(drone_id)
 
     def update(self, time: float) -> tuple[int, ...]:
+        if not math.isfinite(time) or time < 0.0:
+            raise ValueError("update time must be finite and nonnegative")
         for drone_id in self.drone_ids:
             if drone_id not in self.last_seen or time - self.last_seen[drone_id] >= self.heartbeat_timeout:
                 self.failed.add(drone_id)

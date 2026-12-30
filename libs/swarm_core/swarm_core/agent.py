@@ -73,7 +73,7 @@ class Agent:
         # Announce a local bid once when an order becomes known.
         for order_id in sorted(self._orders):
             order = self._orders[order_id]
-            if state.drone_id not in self._bids[order_id] and order_id not in self._claims:
+            if state.drone_id not in self._bids[order_id] and order_id not in self._initial_claims:
                 own_bid = make_bid(order, state, time)
                 self._bids[order_id][state.drone_id] = own_bid
                 outgoing.append(own_bid)

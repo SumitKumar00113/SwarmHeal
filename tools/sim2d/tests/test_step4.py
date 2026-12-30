@@ -13,3 +13,6 @@ def test_seeded_failure_split_scenario_reports_delivery_loss_and_waste() -> None
     assert first.wasted_trips > 0
     assert first.lost_parcels
     assert len(first.assignments) + len(first.lost_parcels) == 12
+    assert first.failure_detections == ((5, 9.5),)
+    assert first.message_loss_rate == 0.0
+    assert first.messages_dropped == 0
