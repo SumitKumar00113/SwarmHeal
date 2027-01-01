@@ -1,0 +1,7 @@
+string action
+int32 drone_id
+int32[] group_a
+int32[] group_b
+---
+bool accepted
+string message

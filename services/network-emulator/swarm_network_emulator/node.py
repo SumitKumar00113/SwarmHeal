@@ -13,6 +13,7 @@ import time
 import rclpy
 from rclpy.node import Node
 from swarm_msgs.msg import Envelope
+from swarm_msgs.srv import Fault
 
 
 class NetworkEmulator(Node):
@@ -27,6 +28,8 @@ class NetworkEmulator(Node):
             raise ValueError("network range, delay, or loss_rate is invalid")
         self.rng = random.Random(int(scenario["seed"]))
         self.positions: dict[int, tuple[float, float, float]] = {}
+        self.failed_drones: set[int] = set()
+        self.split_groups: tuple[set[int], set[int]] | None = None
         self.pending: list[tuple[float, int, int, Envelope]] = []
         self.sequence = 0
         self.rx_publishers = {
@@ -46,15 +49,52 @@ class NetworkEmulator(Node):
             self.create_subscription(Envelope, "/swarm/orders/tx", self.route_order, 10)
         )
         self.timer = self.create_timer(0.02, self.deliver_ready)
+        self.fault_service = self.create_service(Fault, "/sim/fault", self.handle_fault)
         self.get_logger().info(
             f"Routing for {self.drone_count} drones: range={self.range_m:g} m, "
             f"max delay={self.max_delay:g} s, loss={self.loss_rate:g}"
         )
 
+    def handle_fault(self, request, response):
+        action = request.action.strip().lower()
+        if action == "fail":
+            if not 1 <= request.drone_id <= self.drone_count:
+                response.message = "drone_id is outside the fleet"
+            else:
+                self.failed_drones.add(request.drone_id)
+                self.pending = [entry for entry in self.pending if entry[2] != request.drone_id]
+                heapq.heapify(self.pending)
+                response.accepted = True
+                response.message = f"drone {request.drone_id} traffic disabled"
+        elif action == "recover":
+            self.failed_drones.discard(request.drone_id)
+            response.accepted = True
+            response.message = f"drone {request.drone_id} traffic restored"
+        elif action == "split":
+            group_a, group_b = set(request.group_a), set(request.group_b)
+            fleet = set(range(1, self.drone_count + 1))
+            if not group_a or not group_b or group_a & group_b or group_a | group_b != fleet:
+                response.message = "groups must be disjoint, nonempty, and cover the fleet"
+            else:
+                self.split_groups = (group_a, group_b)
+                response.accepted = True
+                response.message = "network split applied"
+        elif action == "reconnect":
+            self.split_groups = None
+            response.accepted = True
+            response.message = "network reconnected"
+        else:
+            response.message = "action must be fail, recover, split, or reconnect"
+        if response.accepted:
+            self.get_logger().warning(f"Fault action {action}: {response.message}")
+        return response
+
     def route_order(self, msg: Envelope) -> None:
         self.route(msg, 0)
 
     def route(self, msg: Envelope, source: int) -> None:
+        if source in self.failed_drones or msg.sender_id in self.failed_drones:
+            return
         if msg.kind == Envelope.HEARTBEAT:
             p = msg.heartbeat
             self.positions[p.drone_id] = (p.x, p.y, p.z)
@@ -65,6 +105,12 @@ class NetworkEmulator(Node):
         for destination in range(1, self.drone_count + 1):
             if destination == source or (msg.target_id not in (0, destination)):
                 continue
+            if destination in self.failed_drones:
+                continue
+            if self.split_groups is not None:
+                group_a, group_b = self.split_groups
+                if (source in group_a and destination in group_b) or (source in group_b and destination in group_a):
+                    continue
             destination_pos = self.positions.get(destination)
             if destination_pos is None or math.dist(source_pos, destination_pos) > self.range_m:
                 continue

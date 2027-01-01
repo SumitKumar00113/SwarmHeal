@@ -6,8 +6,9 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 
-from .bidding import choose_winner, make_bid
+from .bidding import bid_cost, choose_winner, make_bid
 from .membership import MembershipTracker
+from .merge import merge_claims
 from .models import Bid, Claim, DroneState, Heartbeat, Order, Point, SwarmMessage
 from .predictor import DistanceFormulaPredictor, RouteEnergyPredictor
 from .zones import HomeZones
@@ -50,6 +51,8 @@ class Agent:
         self._pending_failed_claims: dict[str, Claim] = {}
         self._reassignment_times: dict[str, float] = {}
         self._last_heartbeat = float("-inf")
+        self._merge_pending = False
+        self._observed_claims: dict[str, dict[tuple[int, int], Claim]] = defaultdict(dict)
         self._split_started: float | None = None
         self.zones = HomeZones(home_zones, waiting_limit) if home_zones else None
         self.enable_failure_recovery = enable_failure_recovery
@@ -109,6 +112,7 @@ class Agent:
                 self._handled_failed.discard(message.drone_id)
                 if was_failed:
                     self._split_started = None
+                    self._merge_pending = True
                 previous = self._states.get(message.drone_id)
                 if previous is None or message.timestamp >= self.membership.last_seen.get(message.drone_id, 0.0):
                     self._states[message.drone_id] = DroneState(message.drone_id, message.position)
@@ -133,6 +137,7 @@ class Agent:
                 elif message.order_id not in self._claims:
                     self._keep_best_bid(self._bids[message.order_id], message)
             elif isinstance(message, Claim):
+                self._observed_claims[message.order_id][(message.owner, message.version)] = message
                 if message.sender_id is not None:
                     self._claim_senders[message.order_id][message.sender_id] = self._claim_rank(message)
                 order = self._orders.get(message.order_id)
@@ -153,6 +158,20 @@ class Agent:
             if order is not None and time >= order.created_at + order.bidding_window:
                 for claim in self._pending_claims.pop(order_id):
                     self._accept_claim(claim, outgoing)
+
+        if self._merge_pending:
+            for order_id, current in tuple(self._claims.items()):
+                candidates = {current, *self._observed_claims[order_id].values()}
+                costs = {}
+                for candidate in candidates:
+                    cost = candidate.cost
+                    if cost is None and candidate.owner in self._states and order_id in self._orders:
+                        cost = bid_cost(self._orders[order_id], self._states[candidate.owner])
+                    costs[(order_id, candidate.owner)] = float("inf") if cost is None else cost
+                merged = merge_claims(candidates, costs)
+                if merged:
+                    self._accept_claim(replace(merged[0], sender_id=self.drone_id), outgoing)
+            self._merge_pending = False
 
         for claim in self._claims.values():
             if claim.owner in failures_to_handle:

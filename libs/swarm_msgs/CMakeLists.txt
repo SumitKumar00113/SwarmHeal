@@ -10,6 +10,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/Bid.msg"
   "msg/Claim.msg"
   "msg/Envelope.msg"
+  "srv/Fault.srv"
 )
 ament_export_dependencies(rosidl_default_runtime)
 ament_package()

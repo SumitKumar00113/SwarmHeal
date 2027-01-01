@@ -36,6 +36,24 @@ def test_agent_uses_injected_predictor_and_preserves_twenty_percent_reserve() ->
     assert any(isinstance(message, Bid) for message in safe_messages)
 
 
+def test_agent_predicts_route_with_the_ros_nodes_three_dimensional_values() -> None:
+    # order_service publishes three coordinates; DroneAgent.tick uses a 3D
+    # position, and the ROS agent's depot must use that same dimension.
+    order = Order(
+        "ros-order-001",
+        (-12.5, 7.25, 0.0),
+        (4.0, -8.5, 0.0),
+        priority=2,
+        created_at=10.0,
+        bidding_window=0.5,
+    )
+    agent = Agent(1, depot=(0.0, 0.0, 0.0))
+    messages, _ = agent.step(
+        10.0, (order,), DroneState(1, (3.0, 0.0, 0.0), 100.0)
+    )
+    assert any(isinstance(message, Bid) and message.order_id == order.order_id for message in messages)
+
+
 def test_artifact_predictor_uses_hgbr_and_falls_back_to_distance_formula() -> None:
     predictor = EnergyPredictor.from_artifact(
         {
